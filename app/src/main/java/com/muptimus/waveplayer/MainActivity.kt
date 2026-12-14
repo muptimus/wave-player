@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
         // recompose on service state changes
         @Suppress("UNUSED_EXPRESSION") tick
 
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF120826), Bg)))) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp)) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier.padding(14.dp).navigationBarsPadding()
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Brush.horizontalGradient(listOf(Color(0xFF1E0E42), Color(0xFF0D0D12))))
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF141414), Color(0xFF000000))))
                             .clickable { showNow = true }
                             .pointerInput(Unit) {
                                 var dx = 0f; var dy = 0f
@@ -490,7 +490,7 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
-                .background(Brush.verticalGradient(listOf(Color(0xFF160A33), Bg)))
+                .background(Bg)
                 .statusBarsPadding().navigationBarsPadding()
                 .padding(horizontal = 26.dp)
         ) {
@@ -515,8 +515,8 @@ class MainActivity : ComponentActivity() {
                         detectTapGestures(
                             onTap = { svc.toggle() },
                             onDoubleTap = { offset ->
-                                if (offset.x < size.width / 2) svc.seekTo((position - 10000).coerceAtLeast(0))
-                                else svc.seekTo(position + 10000)
+                                if (offset.x < size.width / 2) svc.seekTo((svc.position - 10000).coerceAtLeast(0))
+                                else svc.seekTo(svc.position + 10000)
                             }
                         )
                     }

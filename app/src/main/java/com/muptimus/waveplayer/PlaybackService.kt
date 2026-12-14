@@ -31,6 +31,7 @@ class PlaybackService : MediaSessionService() {
     var lastError: String? = null; private set
     var listener: (() -> Unit)? = null
     private var playGeneration = 0
+    private var wantPlay = true
 
     val currentSong: Song? get() = queue.getOrNull(currentIndex)
     val isPlaying: Boolean get() = ::player.isInitialized && player.isPlaying
@@ -69,16 +70,16 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        session = MediaSession.Builder(this, forwarding)
-            .setSessionActivity(openApp)
-            .build()
-        // Without addSession the system never shows the media notification.
-        addSession(session!!)
         setMediaNotificationProvider(
             androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
                 .setNotificationId(1001)
                 .build()
         )
+        session = MediaSession.Builder(this, forwarding)
+            .setSessionActivity(openApp)
+            .build()
+        // Without addSession the system never shows the media notification.
+        addSession(session!!)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -112,7 +113,7 @@ class PlaybackService : MediaSessionService() {
         // while the next stream link is being resolved.
         player.stop()
         player.clearMediaItems()
-        loading = true; lastError = null; notifyUi()
+        loading = true; wantPlay = true; lastError = null; notifyUi()
         thread {
             try {
                 val url = Api.resolveStream(song)
@@ -128,7 +129,7 @@ class PlaybackService : MediaSessionService() {
                         ).build()
                     player.setMediaItem(item)
                     player.prepare()
-                    player.play()
+                    if (wantPlay) player.play() else player.pause()
                     loading = false; notifyUi()
                 }
             } catch (e: Exception) {
@@ -146,6 +147,7 @@ class PlaybackService : MediaSessionService() {
 
     fun toggle() {
         if (currentSong == null) return
+        if (loading) { wantPlay = !wantPlay; notifyUi(); return }
         if (player.isPlaying) player.pause() else player.play()
         notifyUi()
     }
