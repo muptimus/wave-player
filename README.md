@@ -2,7 +2,7 @@
 
 A beautiful, lightweight Android music player (arm64-v8a).
 
-- Lists all songs on the device with search
+- Streams songs from 1music.cc with search and refresh
 - Album art, seek bar, shuffle and repeat
 - Dark purple gradient UI
 

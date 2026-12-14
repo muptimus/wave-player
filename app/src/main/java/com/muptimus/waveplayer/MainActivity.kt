@@ -1,20 +1,13 @@
 package com.muptimus.waveplayer
 
-import android.Manifest
-import android.content.ContentUris
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -22,12 +15,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.max
 
-data class Song(val id: Long, val title: String, val artist: String, val album: String, val duration: Long, val uri: Uri)
+data class Song(val title: String, val artist: String, val album: String, val videoId: String, val songHash: String, val exp: Long, val thumbnail: String)
 
 class MainActivity : AppCompatActivity() {
     private var songs: List<Song> = emptyList()
@@ -58,16 +53,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
-        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) loadSongs()
-        else ActivityCompat.requestPermissions(this, arrayOf(perm), 10)
+        loadSongs()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) loadSongs()
-        else countView.text = "برای نمایش آهنگ‌ها اجازه‌ی دسترسی به فایل‌های صوتی لازم است"
-    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -94,11 +82,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(text("🎵  Wave Player", 28f, Color.WHITE, true))
-        countView = text("در حال بارگذاری آهنگ‌ها…", 13f, muted)
+        countView = text("در حال گرفتن آهنگ‌ها از 1music.cc…", 13f, muted)
         root.addView(countView)
 
         val search = EditText(this).apply {
-            hint = "جست‌وجوی آهنگ یا خواننده…"
+            hint = "جست‌وجو در آهنگ‌های 1music.cc…"
             setHintTextColor(muted); setTextColor(Color.WHITE); textSize = 15f
             background = rounded(card, 18)
             setPadding(dp(16), dp(10), dp(16), dp(10))
@@ -117,6 +105,15 @@ class MainActivity : AppCompatActivity() {
             })
         }
         root.addView(search)
+
+        val refresh = Button(this).apply {
+            text = "🔄  آهنگ‌های تازه از 1music.cc"; textSize = 14f; setTextColor(Color.WHITE)
+            background = rounded(accent, 18)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dp(12) }
+            setOnClickListener { loadSongs() }
+        }
+        root.addView(refresh)
 
         listView = ListView(this).apply {
             divider = null; dividerHeight = dp(8)
@@ -200,33 +197,47 @@ class MainActivity : AppCompatActivity() {
         repeatButton.background = rounded(if (repeat) accent else card, 24)
     }
 
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) WavePlayer")
+        conn.connectTimeout = 20000; conn.readTimeout = 30000
+        return conn.inputStream.bufferedReader().use { it.readText() }
+    }
+
     private fun loadSongs() {
-        val list = mutableListOf<Song>()
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION
-        )
-        contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
-            "${MediaStore.Audio.Media.TITLE} ASC"
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getLong(0)
-                list.add(Song(id, c.getString(1) ?: "بدون نام", c.getString(2) ?: "خواننده‌ی نامشخص",
-                    c.getString(3) ?: "", c.getLong(4),
-                    ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)))
+        countView.text = "در حال گرفتن آهنگ‌ها از 1music.cc…"
+        Thread {
+            try {
+                val json = JSONObject(httpGet("https://backend.1music.cc/"))
+                val arr: JSONArray = json.getJSONArray("music_list")
+                val list = mutableListOf<Song>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    list.add(Song(
+                        o.optString("title", "بدون نام"),
+                        o.optString("artist", "خواننده‌ی نامشخص"),
+                        o.optString("album", ""),
+                        o.optString("videoId", ""),
+                        o.optString("song_hash", ""),
+                        o.optLong("exp", 0),
+                        o.optString("thumbnail", "")
+                    ))
+                }
+                runOnUiThread {
+                    songs = list; filtered = list
+                    countView.text = "${list.size} آهنگ از 1music.cc"
+                    listView.adapter = SongAdapter()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { countView.text = "خطا در گرفتن آهنگ‌ها؛ اینترنت را چک کن و دوباره تلاش کن" }
             }
-        }
-        songs = list; filtered = list
-        countView.text = if (list.isEmpty()) "آهنگی روی گوشی پیدا نشد" else "${list.size} آهنگ روی گوشی"
-        listView.adapter = SongAdapter()
+        }.start()
     }
 
     inner class SongAdapter : BaseAdapter() {
         override fun getCount() = filtered.size
         override fun getItem(pos: Int) = filtered[pos]
-        override fun getItemId(pos: Int) = filtered[pos].id
+        override fun getItemId(pos: Int) = pos.toLong()
         override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
             val song = filtered[pos]
             val row = LinearLayout(this@MainActivity).apply {
@@ -246,7 +257,7 @@ class MainActivity : AppCompatActivity() {
             info.addView(text(song.title, 15f, Color.WHITE, true).apply { maxLines = 1 })
             info.addView(text(song.artist, 12f, muted).apply { maxLines = 1 })
             row.addView(info)
-            row.addView(text(fmt(song.duration), 12f, muted))
+            row.addView(text("▶", 14f, accent2))
             return row
         }
     }
@@ -258,33 +269,70 @@ class MainActivity : AppCompatActivity() {
 
     private fun playSong(song: Song) {
         currentIndex = songs.indexOf(song)
-        player?.release()
-        player = MediaPlayer().apply {
-            setDataSource(this@MainActivity, song.uri)
-            setOnCompletionListener {
-                if (repeat) { seekTo(0); start() } else step(1)
-            }
-            prepare(); start()
-        }
         titleView.text = song.title
         artistView.text = song.artist
-        playButton.text = "⏸"
+        playButton.text = "⏳"
         loadArt(song)
-        tick()
+        Thread {
+            try {
+                val body = JSONObject().apply {
+                    put("title", song.title); put("album", song.album); put("artist", song.artist)
+                    put("videoId", song.videoId); put("song_hash", song.songHash); put("exp", song.exp)
+                    put("thumbnail", song.thumbnail); put("request_format", "webm")
+                }
+                var streamUrl: String? = null
+                for (attempt in 0 until 20) {
+                    val conn = URL("https://backend.1music.cc/preview/").openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) WavePlayer")
+                    conn.doOutput = true; conn.connectTimeout = 20000; conn.readTimeout = 30000
+                    conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                    val url = JSONObject(resp).optString("download_url", "")
+                    if (url.isNotEmpty()) {
+                        // wait until the file is ready on the CDN
+                        for (poll in 0 until 20) {
+                            try {
+                                val head = URL(url).openConnection() as HttpURLConnection
+                                head.requestMethod = "HEAD"; head.connectTimeout = 10000; head.readTimeout = 10000
+                                if (head.responseCode == 200) { streamUrl = url; break }
+                            } catch (_: Exception) { }
+                            Thread.sleep(2000)
+                        }
+                        if (streamUrl != null) break
+                    }
+                    Thread.sleep(2000)
+                }
+                val url = streamUrl ?: throw Exception("stream not ready")
+                runOnUiThread {
+                    player?.release()
+                    player = MediaPlayer().apply {
+                        setDataSource(url)
+                        setOnCompletionListener { if (repeat) { seekTo(0); start() } else step(1) }
+                        setOnPreparedListener { it.start(); playButton.text = "⏸"; tick() }
+                        setOnErrorListener { _, _, _ -> playButton.text = "▶"; true }
+                        prepareAsync()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    playButton.text = "▶"
+                    artistView.text = "پخش این آهنگ ممکن نشد؛ دوباره تلاش کن"
+                }
+            }
+        }.start()
     }
 
     private fun loadArt(song: Song) {
         artView.setImageDrawable(null)
+        if (song.thumbnail.isEmpty()) return
         Thread {
             try {
-                val r = MediaMetadataRetriever()
-                r.setDataSource(this, song.uri)
-                val bytes = r.embeddedPicture
-                r.release()
-                if (bytes != null) {
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    runOnUiThread { artView.setImageBitmap(bmp) }
-                }
+                val conn = URL(song.thumbnail).openConnection() as HttpURLConnection
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) WavePlayer")
+                val bmp = BitmapFactory.decodeStream(conn.inputStream)
+                if (bmp != null) runOnUiThread { artView.setImageBitmap(bmp) }
             } catch (_: Exception) { }
         }.start()
     }
