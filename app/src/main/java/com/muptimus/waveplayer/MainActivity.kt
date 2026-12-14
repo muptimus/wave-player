@@ -17,6 +17,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -47,8 +57,8 @@ import org.json.JSONArray
 import java.util.Locale
 import kotlin.math.max
 
-private val Bg = Color(0xFF0B0B18)
-private val Card = Color(0xFF17172B)
+private val Bg = Color(0xFF000000)
+private val Card = Color(0xFF0D0D12)
 private val Accent = Color(0xFF8B3DFF)
 private val Accent2 = Color(0xFFFFD166)
 private val Muted = Color(0xFFA7A7C3)
@@ -110,6 +120,11 @@ class MainActivity : ComponentActivity() {
         var query by remember { mutableStateOf("") }
         var status by remember { mutableStateOf("در حال گرفتن آهنگ‌ها از 1music.cc…") }
         var showNow by remember { mutableStateOf(false) }
+        var searchResults by remember { mutableStateOf<List<Song>?>(null) }
+        var searching by remember { mutableStateOf(false) }
+        var showVerify by remember { mutableStateOf(false) }
+        var pendingQuery by remember { mutableStateOf("") }
+        val webViewRef = remember { arrayOfNulls<WebView>(1) }
         var position by remember { mutableLongStateOf(0) }
         var duration by remember { mutableLongStateOf(0) }
 
@@ -131,6 +146,40 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        fun runSearchJs(q: String) {
+            val wv = webViewRef[0] ?: return
+            val safe = q.replace("\\", "\\\\").replace("'", "\\'")
+            wv.evaluateJavascript(
+                "(function(){var t=window.turnstile?turnstile.getResponse():'';" +
+                "if(!t){WaveSearch.onNoToken();return;}" +
+                "fetch('https://api.1music.cc/search?songs='+encodeURIComponent('$safe')+'&token='+encodeURIComponent(t),{credentials:'include'})" +
+                ".then(function(r){return r.text()}).then(function(x){WaveSearch.onResult(x);try{turnstile.reset()}catch(e){}})" +
+                ".catch(function(e){WaveSearch.onError(''+e)})})()",
+                null
+            )
+        }
+        fun doSearch() {
+            val q = query.trim()
+            if (q.isEmpty()) { searchResults = null; return }
+            pendingQuery = q
+            searching = true
+            status = "در حال جست‌وجو در 1music.cc…"
+            runSearchJs(q)
+        }
+        // Poll for the verification token while the verify sheet is open.
+        LaunchedEffect(showVerify) {
+            while (showVerify) {
+                delay(1200)
+                webViewRef[0]?.evaluateJavascript(
+                    "(window.turnstile?turnstile.getResponse():'')||''"
+                ) { value ->
+                    if (!value.isNullOrBlank() && value != "\"\"") {
+                        showVerify = false
+                        if (pendingQuery.isNotEmpty()) runSearchJs(pendingQuery)
+                    }
+                }
+            }
+        }
         LaunchedEffect(Unit) { load() }
         LaunchedEffect(Unit) {
             while (true) {
@@ -140,16 +189,16 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val base = if (tab == 0) songs else favorites
-        val filtered = if (query.isBlank()) base else base.filter {
+        val base = if (tab == 1) favorites else (searchResults ?: songs)
+        val filtered = if (tab == 1 && query.isNotBlank()) base.filter {
             it.title.contains(query, true) || it.artist.contains(query, true)
-        }
+        } else base
         val svc = service
         val current = svc?.currentSong
         // recompose on service state changes
         @Suppress("UNUSED_EXPRESSION") tick
 
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF1B0B3D), Bg)))) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF120826), Bg)))) {
             Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp)) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -171,9 +220,17 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = query, onValueChange = { query = it },
-                    placeholder = { Text("جست‌وجوی آهنگ یا خواننده…", color = Muted) },
+                    placeholder = { Text("جست‌وجو در 1music.cc و اینتر…", color = Muted) },
                     leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { doSearch() }),
+                    trailingIcon = {
+                        if (searching) CircularProgressIndicator(Modifier.size(20.dp), color = Accent)
+                        else if (query.isNotEmpty()) IconButton(onClick = {
+                            query = ""; searchResults = null; status = "${songs.size} آهنگ از 1music.cc"
+                        }) { Icon(Icons.Filled.Close, "پاک‌کردن", tint = Muted) }
+                    },
                     shape = RoundedCornerShape(18.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = Card, unfocusedContainerColor = Card,
@@ -233,6 +290,63 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Hidden WebView that solves the site's invisible Turnstile and runs search.
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(object {
+                            @JavascriptInterface fun onNoToken() {
+                                runOnUiThread { showVerify = true }
+                            }
+                            @JavascriptInterface fun onResult(json: String) {
+                                runOnUiThread {
+                                    searching = false
+                                    try {
+                                        val list = mutableListOf<Song>()
+                                        val trimmed = json.trim()
+                                        val arr = when {
+                                            trimmed.startsWith("[") -> JSONArray(trimmed)
+                                            else -> {
+                                                val obj = org.json.JSONObject(trimmed)
+                                                obj.optJSONArray("music_list") ?: obj.optJSONArray("results")
+                                                    ?: obj.optJSONArray("data") ?: JSONArray()
+                                            }
+                                        }
+                                        for (i in 0 until arr.length()) list.add(Song.fromJson(arr.getJSONObject(i)))
+                                        searchResults = list
+                                        status = if (list.isEmpty()) "نتیجه‌ای برای «$pendingQuery» پیدا نشد"
+                                                 else "${list.size} نتیجه برای «$pendingQuery»"
+                                    } catch (e: Exception) {
+                                        status = "خطا در جست‌وجو؛ دوباره تلاش کن"
+                                    }
+                                }
+                            }
+                            @JavascriptInterface fun onError(msg: String) {
+                                runOnUiThread { searching = false; status = "خطا در جست‌وجو؛ اینترنت را چک کن" }
+                            }
+                        }, "WaveSearch")
+                        loadUrl("https://1music.cc/en")
+                        webViewRef[0] = this
+                    }
+                },
+                modifier = if (showVerify) Modifier.fillMaxSize().background(Color.Black).padding(top = 90.dp)
+                           else Modifier.size(1.dp)
+            )
+            if (showVerify) {
+                Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(18.dp)) {
+                    Text("تأیید امنیتی سایت", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("یک لحظه صبر کن تا تأیید کامل شود؛ اگر کپچا آمد همان را حل کن تا جست‌وجو خودکار انجام شود.",
+                        color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { showVerify = false; searching = false }) {
+                        Text("لغو", color = Accent2)
+                    }
+                }
+            }
+
             // mini player
             AnimatedVisibility(
                 visible = current != null && !showNow,
@@ -243,8 +357,22 @@ class MainActivity : ComponentActivity() {
                     Column(
                         Modifier.padding(14.dp).navigationBarsPadding()
                             .clip(RoundedCornerShape(24.dp))
-                            .background(Brush.horizontalGradient(listOf(Color(0xFF2A1458), Color(0xFF17172B))))
+                            .background(Brush.horizontalGradient(listOf(Color(0xFF1E0E42), Color(0xFF0D0D12))))
                             .clickable { showNow = true }
+                            .pointerInput(Unit) {
+                                var dx = 0f; var dy = 0f
+                                detectDragGestures(
+                                    onDragStart = { dx = 0f; dy = 0f },
+                                    onDrag = { change, drag -> change.consume(); dx += drag.x; dy += drag.y },
+                                    onDragEnd = {
+                                        when {
+                                            dy < -70 -> showNow = true
+                                            dx < -90 -> svc.step(1)
+                                            dx > 90 -> svc.step(-1)
+                                        }
+                                    }
+                                )
+                            }
                             .padding(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -310,7 +438,7 @@ class MainActivity : ComponentActivity() {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(if (isCurrent) Color(0xFF241047) else Card)
+                .background(if (isCurrent) Color(0xFF1C0B3D) else Card)
                 .clickable { onClick() }.padding(12.dp)
         ) {
             Box {
@@ -348,7 +476,21 @@ class MainActivity : ComponentActivity() {
         var sliderPos by remember(song.title) { mutableStateOf<Float?>(null) }
         Column(
             Modifier.fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF2A1458), Bg)))
+                .pointerInput(Unit) {
+                    var dx = 0f; var dy = 0f
+                    detectDragGestures(
+                        onDragStart = { dx = 0f; dy = 0f },
+                        onDrag = { change, drag -> change.consume(); dx += drag.x; dy += drag.y },
+                        onDragEnd = {
+                            when {
+                                dy > 110 -> onClose()
+                                dx < -110 -> svc.step(1)
+                                dx > 110 -> svc.step(-1)
+                            }
+                        }
+                    )
+                }
+                .background(Brush.verticalGradient(listOf(Color(0xFF160A33), Bg)))
                 .statusBarsPadding().navigationBarsPadding()
                 .padding(horizontal = 26.dp)
         ) {
@@ -369,6 +511,15 @@ class MainActivity : ComponentActivity() {
                 model = song.thumbnail, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f)
                     .clip(RoundedCornerShape(32.dp)).background(Accent)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { svc.toggle() },
+                            onDoubleTap = { offset ->
+                                if (offset.x < size.width / 2) svc.seekTo((position - 10000).coerceAtLeast(0))
+                                else svc.seekTo(position + 10000)
+                            }
+                        )
+                    }
             )
             Spacer(Modifier.height(28.dp))
             Text(song.title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold,

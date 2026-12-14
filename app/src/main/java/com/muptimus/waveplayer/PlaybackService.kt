@@ -30,6 +30,7 @@ class PlaybackService : MediaSessionService() {
     var loading = false; private set
     var lastError: String? = null; private set
     var listener: (() -> Unit)? = null
+    private var playGeneration = 0
 
     val currentSong: Song? get() = queue.getOrNull(currentIndex)
     val isPlaying: Boolean get() = ::player.isInitialized && player.isPlaying
@@ -71,6 +72,13 @@ class PlaybackService : MediaSessionService() {
         session = MediaSession.Builder(this, forwarding)
             .setSessionActivity(openApp)
             .build()
+        // Without addSession the system never shows the media notification.
+        addSession(session!!)
+        setMediaNotificationProvider(
+            androidx.media3.session.DefaultMediaNotificationProvider.Builder(this)
+                .setNotificationId(1001)
+                .build()
+        )
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -99,12 +107,17 @@ class PlaybackService : MediaSessionService() {
     fun playAt(index: Int) {
         val song = queue.getOrNull(index) ?: return
         currentIndex = index
+        val generation = ++playGeneration
+        // Cut the previous song immediately instead of letting it play
+        // while the next stream link is being resolved.
+        player.stop()
+        player.clearMediaItems()
         loading = true; lastError = null; notifyUi()
         thread {
             try {
                 val url = Api.resolveStream(song)
                 runOnMain {
-                    if (currentSong != song) return@runOnMain
+                    if (generation != playGeneration) return@runOnMain
                     val item = MediaItem.Builder()
                         .setUri(url)
                         .setMediaMetadata(
@@ -119,7 +132,10 @@ class PlaybackService : MediaSessionService() {
                     loading = false; notifyUi()
                 }
             } catch (e: Exception) {
-                runOnMain { loading = false; lastError = "پخش این آهنگ ممکن نشد"; notifyUi() }
+                runOnMain {
+                    if (generation != playGeneration) return@runOnMain
+                    loading = false; lastError = "پخش این آهنگ ممکن نشد"; notifyUi()
+                }
             }
         }
     }
