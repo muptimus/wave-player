@@ -10,6 +10,7 @@
 /// parameter, and only the automatic end-of-track decision
 /// ([endAction]) consults it. Pressing next under repeat-one therefore
 /// still moves to the next track instead of replaying the current one.
+library;
 
 /// The index [dir] steps away from [current] in a queue of [length]
 /// tracks, wrapping around both ends ([dir] is 1 for next, -1 for
