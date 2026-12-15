@@ -31,6 +31,10 @@ class Artwork extends StatelessWidget {
             : Image.network(
                 url,
                 fit: BoxFit.cover,
+                // Decode at display size, not full resolution (rows
+                // show this at 60-68dp).
+                cacheWidth:
+                    (size * MediaQuery.devicePixelRatioOf(context)).round(),
                 errorBuilder: (_, __, ___) =>
                     const Icon(Icons.music_note, color: Colors.white),
               ),

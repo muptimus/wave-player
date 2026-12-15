@@ -55,9 +55,18 @@ class SearchService extends ChangeNotifier {
   /// Called with a Persian, user-facing error message.
   void Function(String message)? onError;
 
+  /// Called when the user cancels verification, so the UI can reset
+  /// its "searching" status line.
+  void Function()? onCancel;
+
   Timer? _searchTimeout;
   bool _disposed = false;
   bool _polling = false;
+
+  /// Incremented per [search] (and on cancel); JS messages carry the
+  /// generation they belong to so a late reply from an older search
+  /// cannot clobber the current one.
+  int _generation = 0;
 
   /// Starts a search for [query] (trimmed; empty queries are ignored).
   ///
@@ -69,24 +78,27 @@ class SearchService extends ChangeNotifier {
     if (q.isEmpty) return;
     pendingQuery = q;
     searching = true;
+    final generation = ++_generation;
     notifyListeners();
     _searchTimeout?.cancel();
     _searchTimeout = Timer(const Duration(seconds: 30), () {
-      if (_disposed || !searching) return;
+      if (_disposed || !searching || generation != _generation) return;
       searching = false;
       showVerify = false;
       notifyListeners();
       onError?.call('جست‌وجو جواب نداد؛ دوباره تلاش کن');
     });
-    _runSearchJs(q);
+    _runSearchJs(q, generation);
   }
 
   /// Hides the verification WebView and abandons the pending search.
   void cancelVerify() {
     _searchTimeout?.cancel();
+    _generation++; // invalidate any in-flight search reply
     showVerify = false;
     searching = false;
     notifyListeners();
+    onCancel?.call();
   }
 
   @override
@@ -96,20 +108,32 @@ class SearchService extends ChangeNotifier {
     super.dispose();
   }
 
-  void _runSearchJs(String q) {
+  void _runSearchJs(String q, int generation) {
     final safe = q.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     unawaited(
-      controller.runJavaScript(
-        "(function(){var t=window.turnstile?turnstile.getResponse():'';"
-        "if(!t){WaveSearch.postMessage(JSON.stringify({type:'notoken'}));return;}"
-        "fetch('https://api.1music.cc/search?songs='+encodeURIComponent('$safe')"
-        "+'&token='+encodeURIComponent(t),{credentials:'include'})"
-        ".then(function(r){return r.text()})"
-        ".then(function(x){WaveSearch.postMessage(JSON.stringify({type:'result',body:x}));"
-        "try{turnstile.reset()}catch(e){}})"
-        ".catch(function(e){WaveSearch.postMessage(JSON.stringify({type:'error',body:''+e}))})"
-        "})()",
-      ),
+      controller
+          .runJavaScript(
+            "(function(){var t=window.turnstile?turnstile.getResponse():'';"
+            "if(!t){WaveSearch.postMessage(JSON.stringify({type:'notoken',gen:$generation}));return;}"
+            "fetch('https://api.1music.cc/search?songs='+encodeURIComponent('$safe')"
+            "+'&token='+encodeURIComponent(t),{credentials:'include'})"
+            ".then(function(r){return r.text()})"
+            ".then(function(x){WaveSearch.postMessage(JSON.stringify({type:'result',gen:$generation,body:x}));"
+            "try{turnstile.reset()}catch(e){}})"
+            ".catch(function(e){WaveSearch.postMessage(JSON.stringify({type:'error',gen:$generation,body:''+e}));"
+            "try{turnstile.reset()}catch(e2){}})"
+            "})()",
+          )
+          .catchError((Object _) {
+            // The page could not run the script at all; surface the
+            // same error as a failed fetch instead of hanging.
+            if (_disposed || generation != _generation || !searching) return;
+            _searchTimeout?.cancel();
+            searching = false;
+            showVerify = false;
+            notifyListeners();
+            onError?.call('خطا در جست‌وجو؛ اینترنت را چک کن');
+          }),
     );
   }
 
@@ -122,11 +146,11 @@ class SearchService extends ChangeNotifier {
       return;
     }
     if (decoded is! Map<String, dynamic>) return;
+    // Drop replies from an older search, or after timeout/cancel:
+    // only the current in-flight search may change state.
+    if (decoded['gen'] != _generation || !searching) return;
     switch (decoded['type']) {
       case 'notoken':
-        // Ignore a late notoken (e.g. after timeout/cancel): only a
-        // search still in flight may raise the verify sheet.
-        if (!searching) break;
         showVerify = true;
         notifyListeners();
         unawaited(_pollToken());
@@ -174,7 +198,9 @@ class SearchService extends ChangeNotifier {
         if (token.isNotEmpty && token != 'null') {
           showVerify = false;
           notifyListeners();
-          if (pendingQuery.isNotEmpty) _runSearchJs(pendingQuery);
+          if (searching && pendingQuery.isNotEmpty) {
+            _runSearchJs(pendingQuery, _generation);
+          }
           return;
         }
       }

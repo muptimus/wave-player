@@ -5,13 +5,11 @@ import 'player/wave_audio_handler.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
 
-/// The app-wide audio handler, initialized in [main] before [runApp]
-/// so background playback and the media notification are ready.
-late WaveAudioHandler audioHandler;
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  audioHandler = await AudioService.init(
+  // Initialized before runApp so background playback and the media
+  // notification are ready; the handler is passed down from here.
+  final audioHandler = await AudioService.init(
     builder: () => WaveAudioHandler(),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.muptimus.waveplayer.channel.audio',

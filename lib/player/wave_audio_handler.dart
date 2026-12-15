@@ -101,19 +101,21 @@ class WaveAudioHandler extends BaseAudioHandler {
     _wantPlay = true;
     loading = true;
     lastError = null;
-    // Cut the previous song immediately.
-    await _player.stop();
-    mediaItem.add(
-      MediaItem(
-        id: song.key,
-        title: song.title,
-        artist: song.artist,
-        album: song.album,
-        artUri: song.thumbnail.isNotEmpty ? Uri.parse(song.thumbnail) : null,
-      ),
-    );
     _notify();
     try {
+      // Cut the previous song immediately.
+      await _player.stop();
+      if (generation != _generation) return;
+      mediaItem.add(
+        MediaItem(
+          id: song.key,
+          title: song.title,
+          artist: song.artist,
+          album: song.album,
+          artUri: song.thumbnail.isNotEmpty ? Uri.parse(song.thumbnail) : null,
+        ),
+      );
+      _notify();
       final url = await Api.resolveStream(
         song,
         isCancelled: () => generation != _generation,
@@ -124,8 +126,19 @@ class WaveAudioHandler extends BaseAudioHandler {
       loading = false;
       _notify();
       // A pause pressed while loading is preserved: only start
-      // playing if the user still wants playback.
-      if (_wantPlay) await _player.play();
+      // playing if the user still wants playback. just_audio's play()
+      // future completes on pause/stop/complete, not on start, so it
+      // must not be awaited before notifying the UI.
+      if (_wantPlay) {
+        unawaited(
+          _player.play().catchError((Object _) {
+            if (generation != _generation) return;
+            lastError = 'پخش این آهنگ ممکن نشد';
+            _notify();
+          }),
+        );
+        _notify();
+      }
     } on Object {
       if (generation != _generation) return;
       loading = false;
@@ -137,7 +150,15 @@ class WaveAudioHandler extends BaseAudioHandler {
   @override
   Future<void> play() async {
     _wantPlay = true;
-    await _player.play();
+    // Do not await: just_audio's play() future completes when playback
+    // pauses/stops/completes, so awaiting it would leave the UI icon
+    // stuck on "play" for the whole song.
+    unawaited(
+      _player.play().catchError((Object _) {
+        lastError = 'پخش این آهنگ ممکن نشد';
+        _notify();
+      }),
+    );
     _notify();
   }
 
@@ -152,6 +173,11 @@ class WaveAudioHandler extends BaseAudioHandler {
     if (currentSong == null) return;
     if (_player.playing || (loading && _wantPlay)) {
       await pause();
+    } else if (lastError != null ||
+        _player.processingState == ProcessingState.completed) {
+      // Nothing playable is loaded (failed or finished): resolve the
+      // stream again instead of calling play() on a dead player.
+      await playAt(currentIndex);
     } else {
       await play();
     }
@@ -198,6 +224,11 @@ class WaveAudioHandler extends BaseAudioHandler {
       case EndAction.advance:
         unawaited(step(1));
       case EndAction.stop:
+        // Rewind and pause so the play button can restart the queue
+        // from the last track instead of sitting on a completed player.
+        _wantPlay = false;
+        unawaited(_player.pause());
+        unawaited(_player.seek(Duration.zero));
         _notify();
     }
   }

@@ -50,6 +50,7 @@ class _HomePageState extends State<HomePage> {
     searchService = SearchService()
       ..onResults = _onSearchResults
       ..onError = _onSearchError
+      ..onCancel = _onSearchCancelled
       ..addListener(_onSearchChanged);
     unawaited(_loadFavorites());
     unawaited(_load());
@@ -81,7 +82,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
-    setState(() => status = 'در حال گرفتن آهنگ‌ها از 1music.cc…');
+    setState(() {
+      status = 'در حال گرفتن آهنگ‌ها از 1music.cc…';
+      // A refresh returns to the plain feed; stale search results
+      // would disagree with the status line.
+      searchResults = null;
+    });
     try {
       final list = await Api.fetchSongs();
       if (!mounted) return;
@@ -109,6 +115,11 @@ class _HomePageState extends State<HomePage> {
           ? 'نتیجه‌ای برای «$query» پیدا نشد'
           : '${list.length} نتیجه برای «$query»';
     });
+  }
+
+  void _onSearchCancelled() {
+    if (!mounted) return;
+    setState(() => status = '${songs.length} آهنگ از 1music.cc');
   }
 
   void _onSearchError(String message) {
@@ -323,29 +334,38 @@ class _HomePageState extends State<HomePage> {
     const labels = ['Favorites', 'Tracks', 'Playlists'];
     return Padding(
       padding: const EdgeInsets.only(top: 20, bottom: 22),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            GestureDetector(
-              onTap: () => setState(() => tab = i),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                child: AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
-                  style: TextStyle(
-                    fontSize: tab == i ? 34 : 19,
-                    fontWeight: tab == i ? FontWeight.w500 : FontWeight.w400,
-                    color: tab == i ? Colors.white : const Color(0xFF8E8E96),
+      // scaleDown keeps the three tabs on one line on narrow screens
+      // (~360dp) without changing their size when they already fit.
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            for (var i = 0; i < labels.length; i++)
+              GestureDetector(
+                onTap: () => setState(() => tab = i),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    style: TextStyle(
+                      fontSize: tab == i ? 34 : 19,
+                      fontWeight:
+                          tab == i ? FontWeight.w500 : FontWeight.w400,
+                      color: tab == i
+                          ? Colors.white
+                          : const Color(0xFF8E8E96),
+                    ),
+                    child: Text(labels[i]),
                   ),
-                  child: Text(labels[i]),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -385,13 +405,15 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                _CircleButton(
-                  icon: Icons.shuffle,
-                  active: widget.handler.shuffle,
-                  onTap: () {
-                    widget.handler.toggleShuffle();
-                    setState(() {});
-                  },
+                // Rebuild on handler ticks too: shuffle can also flip
+                // from the now playing page while home sits underneath.
+                ValueListenableBuilder<int>(
+                  valueListenable: widget.handler.tick,
+                  builder: (context, _, __) => _CircleButton(
+                    icon: Icons.shuffle,
+                    active: widget.handler.shuffle,
+                    onTap: widget.handler.toggleShuffle,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 _CircleButton(
