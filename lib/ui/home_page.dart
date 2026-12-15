@@ -130,8 +130,11 @@ class _HomePageState extends State<HomePage> {
     searchService.search(q);
   }
 
+  /// Songs backing the visible tab content; the status-row play button
+  /// plays this list, so on Playlists (favorites-backed) it plays the
+  /// favorites, not the feed.
   List<Song> get _visible {
-    final base = tab == 0 ? favorites : searchResults ?? songs;
+    final base = tab == 1 ? searchResults ?? songs : favorites;
     if (tab == 0 && searchController.text.trim().isNotEmpty) {
       final q = searchController.text.trim().toLowerCase();
       return base
@@ -303,13 +306,13 @@ class _HomePageState extends State<HomePage> {
                   : null,
           filled: true,
           fillColor: kCard,
-          border: const OutlineInputBorder(
+          border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(18),
             borderSide: BorderSide.none,
           ),
-          focusedBorder: const OutlineInputBorder(
+          focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(18),
-            borderSide: BorderSide(color: kAccent),
+            borderSide: const BorderSide(color: kAccent),
           ),
         ),
       ),
@@ -363,10 +366,14 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
+                    // 'Date added' only for the plain loaded state;
+                    // loading, search and error statuses (e.g. a failed
+                    // manual refresh) must stay visible.
                     tab == 1 &&
                             searchResults == null &&
                             !searching &&
-                            songs.isNotEmpty
+                            songs.isNotEmpty &&
+                            status == '${songs.length} آهنگ از 1music.cc'
                         ? 'Date added'
                         : status,
                     maxLines: 1,
@@ -501,7 +508,6 @@ class _CircleButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.active = false,
-    super.key,
   });
 
   final IconData icon;
