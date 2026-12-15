@@ -9,9 +9,12 @@ import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-const kAccent = Color(0xFF8B3DFF);
-const kGold = Color(0xFFFFD166);
-const kCard = Color(0xFF0D0D12);
+const kAccent = Color(0xFF5B8DEF);
+const kGold = Color(0xFF5B8DEF);
+const kCard = Color(0xFF17171A);
+const kSheet = Color(0xFF17171A);
+const kBlue = Color(0xFF5B8DEF);
+const kTeal = Color(0xFF12333F);
 const kMuted = Color(0xFFA7A7C3);
 
 // ---------------- Model & API ----------------
@@ -319,10 +322,11 @@ class _HomePageState extends State<HomePage> {
   List<Song> songs = [];
   List<Song> favorites = [];
   List<Song>? searchResults;
-  int tab = 0;
+  int tab = 1;
   String status = 'در حال گرفتن آهنگ‌ها از 1music.cc…';
   bool searching = false;
   bool showVerify = false;
+  bool showSearch = false;
   String pendingQuery = '';
   Timer? searchTimeout;
   final searchController = TextEditingController();
@@ -419,7 +423,7 @@ class _HomePageState extends State<HomePage> {
     }
     pendingQuery = q;
     setState(() {
-      tab = 0;
+      tab = 1;
       searching = true;
       status = 'در حال جست‌وجو در 1music.cc…';
     });
@@ -505,8 +509,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   List<Song> get _visible {
-    final base = tab == 1 ? favorites : (searchResults ?? songs);
-    if (tab == 1 && searchController.text.trim().isNotEmpty) {
+    final base = tab == 0 ? favorites : (searchResults ?? songs);
+    if (tab == 0 && searchController.text.trim().isNotEmpty) {
       final q = searchController.text.trim().toLowerCase();
       return base
           .where((s) =>
@@ -522,22 +526,14 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       body: Stack(
         children: [
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF120826), Colors.black],
-              ),
-            ),
-          ),
+          Container(color: Colors.black),
           SafeArea(
             child: Column(
               children: [
                 _header(),
-                _searchField(),
                 _tabs(),
-                Expanded(child: _list()),
+                if (showSearch) _searchField(),
+                Expanded(child: _sheet()),
               ],
             ),
           ),
@@ -566,17 +562,34 @@ class _HomePageState extends State<HomePage> {
               final current = audioHandler.currentSong;
               if (current == null) return const SizedBox.shrink();
               return Positioned(
-                left: 14,
-                right: 14,
-                bottom: 14,
+                left: 6,
+                right: 6,
+                bottom: 8,
                 child: _MiniPlayer(
                   song: current,
                   onOpen: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => NowPlayingPage(
+                    PageRouteBuilder(
+                      transitionDuration: const Duration(milliseconds: 420),
+                      reverseTransitionDuration:
+                          const Duration(milliseconds: 340),
+                      pageBuilder: (_, __, ___) => NowPlayingPage(
                         isFav: _isFav,
                         onToggleFav: _toggleFav,
                       ),
+                      transitionsBuilder: (_, animation, __, child) {
+                        final curved = CurvedAnimation(
+                          parent: animation,
+                          curve: Curves.easeOutCubic,
+                          reverseCurve: Curves.easeInCubic,
+                        );
+                        return SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 1),
+                            end: Offset.zero,
+                          ).animate(curved),
+                          child: child,
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -590,41 +603,36 @@ class _HomePageState extends State<HomePage> {
 
   Widget _header() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+      padding: const EdgeInsets.fromLTRB(24, 18, 12, 4),
       child: Row(
         children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: const LinearGradient(
-                colors: [kAccent, Color(0xFF5B2EE5)],
+          const Expanded(
+            child: Text(
+              'Wave Player',
+              style: TextStyle(
+                fontSize: 27,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+                letterSpacing: -0.5,
               ),
-            ),
-            child: const Icon(Icons.music_note, color: Colors.white, size: 26),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Wave Player',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                Text(status,
-                    style: const TextStyle(fontSize: 12, color: kMuted)),
-              ],
             ),
           ),
           IconButton(
-            onPressed: _load,
-            icon: const Icon(Icons.refresh, color: Colors.white),
+            onPressed: () => setState(() => showSearch = !showSearch),
+            icon: const Icon(Icons.search, color: Colors.white, size: 27),
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert, color: Colors.white, size: 27),
+            color: const Color(0xFF232328),
+            onSelected: (v) {
+              if (v == 'refresh') _load();
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'refresh',
+                child: Text('تازه‌سازی لیست', style: TextStyle(color: Colors.white)),
+              ),
+            ],
           ),
         ],
       ),
@@ -633,7 +641,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _searchField() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
       child: TextField(
         controller: searchController,
         textInputAction: TextInputAction.search,
@@ -682,35 +690,154 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _tabs() {
-    Widget chip(int index, String label, IconData icon) {
-      final selected = tab == index;
-      return ChoiceChip(
-        selected: selected,
-        onSelected: (_) => setState(() => tab = index),
-        avatar: Icon(icon,
-            size: 18, color: selected ? Colors.white : kMuted),
-        label: Text(label),
-        labelStyle: TextStyle(color: selected ? Colors.white : kMuted),
-        selectedColor: kAccent,
-        backgroundColor: kCard,
-        side: BorderSide.none,
-        showCheckmark: false,
-      );
-    }
-
+    const labels = ['Favorites', 'Tracks', 'Playlists'];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+      padding: const EdgeInsets.only(top: 14, bottom: 18),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          chip(0, 'همه‌ی آهنگ‌ها', Icons.library_music),
-          const SizedBox(width: 10),
-          chip(1, 'علاقه‌مندی‌ها', Icons.favorite),
+          for (var i = 0; i < labels.length; i++)
+            GestureDetector(
+              onTap: () => setState(() => tab = i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutCubic,
+                  style: TextStyle(
+                    fontSize: tab == i ? 30 : 17,
+                    fontWeight: tab == i ? FontWeight.w500 : FontWeight.w400,
+                    color: tab == i ? Colors.white : const Color(0xFF8E8E96),
+                  ),
+                  child: Text(labels[i]),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
+  Widget _sheet() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: kSheet,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(34)),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 18, 18, 6),
+            child: Row(
+              children: [
+                const Icon(Icons.sort, color: Color(0xFFB9B9C0), size: 24),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFB9B9C0),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                _circleButton(
+                  icon: Icons.shuffle,
+                  active: audioHandler.shuffle,
+                  onTap: () {
+                    audioHandler.shuffle = !audioHandler.shuffle;
+                    audioHandler.tick.value++;
+                    setState(() {});
+                  },
+                ),
+                const SizedBox(width: 12),
+                _circleButton(
+                  icon: Icons.play_arrow,
+                  onTap: () {
+                    final v = _visible;
+                    if (v.isNotEmpty) audioHandler.playQueue(v, 0);
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 320),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) => FadeTransition(
+                opacity: animation,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0.04, 0),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+              ),
+              child: KeyedSubtree(
+                key: ValueKey('tab-$tab-${searchResults != null}'),
+                child: _list(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _circleButton({
+    required IconData icon,
+    required VoidCallback onTap,
+    bool active = false,
+  }) {
+    return Material(
+      color: active ? kBlue : const Color(0xFF2B2B30),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 52,
+          height: 52,
+          child: Icon(icon, color: Colors.white, size: 26),
+        ),
+      ),
+    );
+  }
+
   Widget _list() {
+    if (tab == 2) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.queue_music, color: kMuted, size: 56),
+            const SizedBox(height: 10),
+            Text(
+              favorites.isEmpty
+                  ? 'پلی‌لیستی نداری؛ آهنگ‌ها رو قلب بزن تا اینجا بیان'
+                  : 'علاقه‌مندی‌ها: ${favorites.length} آهنگ',
+              style: const TextStyle(color: kMuted, fontSize: 14),
+            ),
+            if (favorites.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () => audioHandler.playQueue(favorites, 0),
+                style: FilledButton.styleFrom(backgroundColor: kBlue),
+                child: const Text('پخش علاقه‌مندی‌ها'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     final visible = _visible;
     if (visible.isEmpty) {
       return Center(
@@ -720,7 +847,7 @@ class _HomePageState extends State<HomePage> {
             const Icon(Icons.music_off, color: kMuted, size: 56),
             const SizedBox(height: 10),
             Text(
-              tab == 1
+              tab == 0
                   ? 'هنوز آهنگی به علاقه‌مندی‌ها اضافه نکردی'
                   : 'آهنگی پیدا نشد',
               style: const TextStyle(color: kMuted, fontSize: 14),
@@ -733,20 +860,31 @@ class _HomePageState extends State<HomePage> {
       valueListenable: audioHandler.tick,
       builder: (context, _, __) {
         final current = audioHandler.currentSong;
-        return ListView.separated(
-          padding: EdgeInsets.fromLTRB(18, 0, 18, current != null ? 110 : 20),
+        return ListView.builder(
+          padding: EdgeInsets.fromLTRB(20, 4, 8, current != null ? 104 : 20),
           itemCount: visible.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
             final song = visible[index];
             final isCurrent = current?.key == song.key;
-            return _SongRow(
-              song: song,
-              isCurrent: isCurrent,
-              isPlaying: isCurrent && audioHandler.isPlaying,
-              isFav: _isFav(song),
-              onTap: () => audioHandler.playQueue(visible, index),
-              onFav: () => _toggleFav(song),
+            return TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: Duration(milliseconds: 260 + (index % 8) * 35),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) => Opacity(
+                opacity: value,
+                child: Transform.translate(
+                  offset: Offset(0, 14 * (1 - value)),
+                  child: child,
+                ),
+              ),
+              child: _SongRow(
+                song: song,
+                isCurrent: isCurrent,
+                isPlaying: isCurrent && audioHandler.isPlaying,
+                isFav: _isFav(song),
+                onTap: () => audioHandler.playQueue(visible, index),
+                onFav: () => _toggleFav(song),
+              ),
             );
           },
         );
@@ -811,70 +949,77 @@ class _SongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: isCurrent ? const Color(0xFF1C0B3D) : kCard,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Stack(
+    final titleColor = isCurrent ? kBlue : Colors.white;
+    final artistColor = isCurrent ? kBlue : const Color(0xFF9A9AA2);
+    return Column(
+      children: [
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              child: Row(
                 children: [
-                  _Artwork(url: song.thumbnail, size: 56, radius: 16),
-                  if (isCurrent)
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Icon(
-                        isPlaying ? Icons.graphic_eq : Icons.pause,
-                        color: kGold,
-                        size: 28,
-                      ),
+                  _Artwork(url: song.thumbnail, size: 62, radius: 13),
+                  const SizedBox(width: 18),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: titleColor,
+                            fontWeight: FontWeight.w400,
+                            fontSize: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          song.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: artistColor, fontSize: 15),
+                        ),
+                      ],
                     ),
+                  ),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert,
+                        color: Color(0xFFC9C9D1), size: 24),
+                    color: const Color(0xFF232328),
+                    onSelected: (v) {
+                      if (v == 'fav') onFav();
+                      if (v == 'play') onTap();
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'play',
+                        child: Text('پخش',
+                            style: TextStyle(color: Colors.white)),
+                      ),
+                      PopupMenuItem(
+                        value: 'fav',
+                        child: Text(
+                          isFav ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isCurrent ? kGold : Colors.white,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: kMuted, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: onFav,
-                icon: Icon(
-                  isFav ? Icons.favorite : Icons.favorite_border,
-                  color: isFav ? const Color(0xFFFF4D6D) : kMuted,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
+        const Padding(
+          padding: EdgeInsets.only(left: 80, right: 12),
+          child: Divider(height: 1, color: Color(0xFF2E2E34)),
+        ),
+      ],
     );
   }
 }
@@ -916,109 +1061,102 @@ class _MiniPlayer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     double dx = 0, dy = 0;
-    return GestureDetector(
-      onTap: onOpen,
-      onPanStart: (_) {
-        dx = 0;
-        dy = 0;
-      },
-      onPanUpdate: (d) {
-        dx += d.delta.dx;
-        dy += d.delta.dy;
-      },
-      onPanEnd: (_) {
-        if (dy < -70) {
-          onOpen();
-        } else if (dx < -90) {
-          audioHandler.step(1);
-        } else if (dx > 90) {
-          audioHandler.step(-1);
-        }
-      },
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: const LinearGradient(
-            colors: [Color(0xFF1E0E42), Color(0xFF0D0D12)],
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Transform.translate(
+        offset: Offset(0, 70 * (1 - value)),
+        child: Opacity(opacity: value, child: child),
+      ),
+      child: GestureDetector(
+        onTap: onOpen,
+        onPanStart: (_) {
+          dx = 0;
+          dy = 0;
+        },
+        onPanUpdate: (d) {
+          dx += d.delta.dx;
+          dy += d.delta.dy;
+        },
+        onPanEnd: (_) {
+          if (dy < -60) {
+            onOpen();
+          } else if (dx < -90) {
+            audioHandler.step(1);
+          } else if (dx > 90) {
+            audioHandler.step(-1);
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: kTeal,
+            borderRadius: BorderRadius.circular(40),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                _Artwork(url: song.thumbnail, size: 54, radius: 14),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
+          child: Row(
+            children: [
+              Hero(
+                tag: 'artwork',
+                child: ClipOval(
+                  child: _Artwork(url: song.thumbnail, size: 54, radius: 27),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 17,
                       ),
-                      Text(
-                        audioHandler.lastError ?? song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: kMuted, fontSize: 12),
-                      ),
-                    ],
-                  ),
+                    ),
+                    Text(
+                      audioHandler.lastError ?? song.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Color(0xFFB9CBD3), fontSize: 13),
+                    ),
+                  ],
                 ),
-                IconButton(
-                  onPressed: () => audioHandler.step(-1),
-                  icon: const Icon(Icons.skip_previous, color: Colors.white),
+              ),
+              IconButton(
+                onPressed: () => audioHandler.step(-1),
+                icon: const Icon(Icons.skip_previous,
+                    color: Colors.white, size: 30),
+              ),
+              IconButton(
+                onPressed: audioHandler.toggle,
+                icon: Icon(
+                  audioHandler.loading
+                      ? Icons.hourglass_empty
+                      : (audioHandler.isPlaying
+                          ? Icons.pause
+                          : Icons.play_arrow),
+                  color: Colors.white,
+                  size: 34,
                 ),
-                FilledButton(
-                  onPressed: audioHandler.toggle,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kAccent,
-                    shape: const CircleBorder(),
-                    padding: const EdgeInsets.all(12),
-                  ),
-                  child: Icon(
-                    audioHandler.loading
-                        ? Icons.hourglass_empty
-                        : (audioHandler.isPlaying
-                            ? Icons.pause
-                            : Icons.play_arrow),
-                    color: Colors.white,
-                    size: 28,
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => audioHandler.step(1),
-                  icon: const Icon(Icons.skip_next, color: Colors.white),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            StreamBuilder<Duration>(
-              stream: audioHandler.positionStream,
-              builder: (context, snapshot) {
-                final pos = snapshot.data ?? Duration.zero;
-                final dur = audioHandler.duration ?? Duration.zero;
-                final value = dur.inMilliseconds > 0
-                    ? pos.inMilliseconds / dur.inMilliseconds
-                    : 0.0;
-                return LinearProgressIndicator(
-                  value: value.clamp(0.0, 1.0),
-                  color: kGold,
-                  backgroundColor: Colors.white.withValues(alpha: 0.15),
-                  minHeight: 4,
-                  borderRadius: BorderRadius.circular(2),
-                );
-              },
-            ),
-          ],
+              ),
+              IconButton(
+                onPressed: () => audioHandler.step(1),
+                icon:
+                    const Icon(Icons.skip_next, color: Colors.white, size: 30),
+              ),
+              IconButton(
+                onPressed: onOpen,
+                icon: const Icon(Icons.queue_music,
+                    color: Colors.white, size: 27),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1073,13 +1211,7 @@ class NowPlayingPage extends StatelessWidget {
               }
             },
             child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFF160A33), Colors.black],
-                ),
-              ),
+              decoration: const BoxDecoration(color: Colors.black),
               child: SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 26),
@@ -1128,8 +1260,11 @@ class NowPlayingPage extends StatelessWidget {
                                     .seek(pos + const Duration(seconds: 10));
                               }
                             },
-                            child: _Artwork(
-                                url: song.thumbnail, size: size, radius: 32),
+                            child: Hero(
+                              tag: 'artwork',
+                              child: _Artwork(
+                                  url: song.thumbnail, size: size, radius: 24),
+                            ),
                           );
                         },
                       ),
