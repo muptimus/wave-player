@@ -124,6 +124,9 @@ class SearchService extends ChangeNotifier {
     if (decoded is! Map<String, dynamic>) return;
     switch (decoded['type']) {
       case 'notoken':
+        // Ignore a late notoken (e.g. after timeout/cancel): only a
+        // search still in flight may raise the verify sheet.
+        if (!searching) break;
         showVerify = true;
         notifyListeners();
         unawaited(_pollToken());
@@ -139,6 +142,7 @@ class SearchService extends ChangeNotifier {
       default:
         _searchTimeout?.cancel();
         searching = false;
+        showVerify = false;
         notifyListeners();
         onError?.call('خطا در جست‌وجو؛ اینترنت را چک کن');
     }
@@ -163,6 +167,9 @@ class SearchService extends ChangeNotifier {
           // Page not ready to answer yet; keep polling.
           continue;
         }
+        // The eval awaited: bail if cancelled/disposed meanwhile instead
+        // of acting on a stale token.
+        if (_disposed || !showVerify) return;
         final token = value.toString().replaceAll('"', '');
         if (token.isNotEmpty && token != 'null') {
           showVerify = false;
@@ -182,11 +189,11 @@ class SearchService extends ChangeNotifier {
 /// in the tree so Turnstile keeps working).
 ///
 /// Listens to [service] itself, so it flips between the two states
-/// without the parent rebuilding. The parent only positions it: e.g.
-/// `Positioned.fill` semantics when verifying and a 1x1 corner slot when
-/// hidden — in practice, wrapping it in `Positioned.fill` inside a
-/// `Stack` works for both, since the hidden state sizes itself to 1x1
-/// at the top-left.
+/// without the parent rebuilding. The parent only positions it: wrap it
+/// in `Positioned.fill` inside a `Stack`. That is safe for both states —
+/// while verifying it fills the screen, and while hidden it collapses
+/// to a 1x1 box pinned top-left inside an [IgnorePointer], so it never
+/// blocks touches to the UI underneath.
 class SearchWebView extends StatelessWidget {
   const SearchWebView({required this.service, super.key});
 
@@ -204,12 +211,20 @@ class SearchWebView extends StatelessWidget {
             child: WebViewWidget(controller: service.controller),
           );
         }
-        return SizedBox(
-          width: 1,
-          height: 1,
-          child: Opacity(
-            opacity: 0,
-            child: WebViewWidget(controller: service.controller),
+        // Align + IgnorePointer: under Positioned.fill a bare 1x1
+        // SizedBox would be stretched full-screen by the tight
+        // constraints and swallow every touch invisibly.
+        return Align(
+          alignment: Alignment.topLeft,
+          child: IgnorePointer(
+            child: SizedBox(
+              width: 1,
+              height: 1,
+              child: Opacity(
+                opacity: 0,
+                child: WebViewWidget(controller: service.controller),
+              ),
+            ),
           ),
         );
       },
