@@ -35,10 +35,13 @@ object Api {
         return (0 until arr.length()).map { Song.fromJson(arr.getJSONObject(it)) }
     }
 
-    /** Ask 1music.cc to prepare the stream, then poll until the file is ready on the CDN. */
-    fun resolveStream(song: Song): String {
+    /** Ask 1music.cc to prepare the stream, then poll until the file is ready on the CDN.
+     *  [shouldContinue] lets the caller abandon a song the user already skipped past,
+     *  instead of leaving a thread polling the backend for it. */
+    fun resolveStream(song: Song, shouldContinue: () -> Boolean = { true }): String {
         val body = song.toJson().apply { put("request_format", "webm") }
         repeat(20) {
+            if (!shouldContinue()) throw Exception("superseded")
             try {
                 val c = conn("https://backend.1music.cc/preview/").apply {
                     requestMethod = "POST"; doOutput = true
@@ -49,6 +52,7 @@ object Api {
                 val url = JSONObject(resp).optString("download_url", "")
                 if (url.isNotEmpty()) {
                     repeat(20) {
+                        if (!shouldContinue()) throw Exception("superseded")
                         try {
                             val head = conn(url).apply { requestMethod = "HEAD"; connectTimeout = 10000; readTimeout = 10000 }
                             if (head.responseCode == 200) return url

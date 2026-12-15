@@ -30,7 +30,7 @@ class PlaybackService : MediaSessionService() {
     var loading = false; private set
     var lastError: String? = null; private set
     var listener: (() -> Unit)? = null
-    private var playGeneration = 0
+    @Volatile private var playGeneration = 0
     private var wantPlay = true
 
     val currentSong: Song? get() = queue.getOrNull(currentIndex)
@@ -52,6 +52,10 @@ class PlaybackService : MediaSessionService() {
                     notifyUi()
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) = notifyUi()
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    // e.g. an expired stream link: say so instead of sitting paused silently.
+                    loading = false; lastError = "پخش این آهنگ ممکن نشد"; notifyUi()
+                }
             })
         }
         // Forwarding player so notification / lock-screen next & previous drive our queue.
@@ -116,7 +120,7 @@ class PlaybackService : MediaSessionService() {
         loading = true; wantPlay = true; lastError = null; notifyUi()
         thread {
             try {
-                val url = Api.resolveStream(song)
+                val url = Api.resolveStream(song) { generation == playGeneration }
                 runOnMain {
                     if (generation != playGeneration) return@runOnMain
                     val item = MediaItem.Builder()

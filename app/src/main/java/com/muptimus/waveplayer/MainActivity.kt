@@ -149,6 +149,7 @@ class MainActivity : ComponentActivity() {
         fun runSearchJs(q: String) {
             val wv = webViewRef[0] ?: return
             val safe = q.replace("\\", "\\\\").replace("'", "\\'")
+                .replace("\n", " ").replace("\r", " ")
             wv.evaluateJavascript(
                 "(function(){var t=window.turnstile?turnstile.getResponse():'';" +
                 "if(!t){WaveSearch.onNoToken();return;}" +
@@ -162,6 +163,7 @@ class MainActivity : ComponentActivity() {
             val q = query.trim()
             if (q.isEmpty()) { searchResults = null; return }
             pendingQuery = q
+            tab = 0 // results live on the all-songs tab, even if search started from favorites
             searching = true
             status = "در حال جست‌وجو در 1music.cc…"
             runSearchJs(q)
@@ -177,6 +179,16 @@ class MainActivity : ComponentActivity() {
                         showVerify = false
                         if (pendingQuery.isNotEmpty()) runSearchJs(pendingQuery)
                     }
+                }
+            }
+        }
+        // Never leave the search spinner stuck if the site never answers.
+        LaunchedEffect(searching) {
+            if (searching) {
+                delay(30000)
+                if (searching && !showVerify) {
+                    searching = false
+                    status = "جست‌وجو طول کشید؛ دوباره تلاش کن"
                 }
             }
         }
